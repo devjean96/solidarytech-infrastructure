@@ -1,0 +1,14 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+*.tfvars
+*.tfvars.json
+backend.hcl
+.terraform.tfstate.lock.info
+crash.log
+crash.*.log
+.env
+.env.*
+__pycache__/
+.DS_Store

@@ -1,0 +1,11 @@
+CREATE TABLE IF NOT EXISTS public.ngos (
+    id SERIAL PRIMARY KEY,
+    name VARCHAR(150) NOT NULL,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    cause VARCHAR(100) NOT NULL,
+    city VARCHAR(100) NOT NULL,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+GRANT SELECT, INSERT ON TABLE public.ngos TO :"app_user";
+GRANT USAGE ON SEQUENCE public.ngos_id_seq TO :"app_user";
