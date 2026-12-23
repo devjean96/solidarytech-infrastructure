@@ -1,32 +1,16 @@
 variable "aws_region" {
   type    = string
-  default = "us-east-1"
+  default = "us-east-2"
 }
 
 variable "aws_account_id" {
   type        = string
-  description = "Conta AWS autorizada para o ambiente homolog."
+  description = "Conta AWS pessoal autorizada para a demonstração."
 
   validation {
     condition     = can(regex("^[0-9]{12}$", var.aws_account_id))
     error_message = "Informe o ID AWS de 12 algarismos."
   }
-}
-
-variable "lab_role_arn" {
-  type        = string
-  default     = null
-  description = "Role existente. O valor padrão é role/LabRole na conta do ambiente."
-}
-
-variable "eks_cluster_role_arn" {
-  type    = string
-  default = null
-}
-
-variable "eks_node_role_arn" {
-  type    = string
-  default = null
 }
 
 variable "availability_zones" {
@@ -100,10 +84,4 @@ variable "postgres_instance_class" {
 variable "postgres_multi_az" {
   type    = bool
   default = false
-}
-
-variable "deletion_protection" {
-  type        = bool
-  default     = true
-  description = "Ativa proteção contra exclusão dos bancos RDS e da tabela DynamoDB."
 }

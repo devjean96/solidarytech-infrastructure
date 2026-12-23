@@ -1,6 +1,6 @@
 aws_account_id = "123456789012"
+aws_region     = "us-east-2"
 
-# Para executar o bootstrap a partir da sua máquina, informe seu IP público.
+# Para administrar o cluster de fora da VPC, informe seu IP de saída.
 # eks_public_access_cidrs = ["203.0.113.10/32"]
 # eks_admin_principal_arns = ["arn:aws:iam::123456789012:role/EquipeSolidaryTech"]
-# lab_role_arn            = "arn:aws:iam::123456789012:role/LabRole"

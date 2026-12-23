@@ -9,7 +9,7 @@ terraform {
   }
 
   backend "s3" {
-    key          = "solidarytech/homolog/terraform.tfstate"
+    key          = "solidarytech/personal-demo/base.tfstate"
     encrypt      = true
     use_lockfile = true
   }
@@ -22,7 +22,8 @@ provider "aws" {
   default_tags {
     tags = {
       Project     = "SolidaryTech"
-      Environment = "homolog"
+      Environment = "Production"
+      CostCenter  = "NGO-Core"
       ManagedBy   = "Terraform"
     }
   }

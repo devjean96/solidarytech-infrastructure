@@ -1,70 +1,82 @@
 # SolidaryTech Infrastructure
 
-Terraform do ambiente `homolog`, adaptado do [ToggleMaster Infrastructure](https://github.com/devjean96/togglemaster-infrastructure). O ambiente usa `us-east-1` e a `LabRole` existente por padrão. Confirme na conta do laboratório que as roles usadas pelo EKS permitem a criação do cluster, o registro dos nós e a leitura de imagens do ECR. Os parâmetros `eks_cluster_role_arn` e `eks_node_role_arn` aceitam roles existentes distintas.
+A branch `main` configura a conta AWS pessoal para ensaios e demonstrações temporárias. A branch `feat/aws-academy` preserva a configuração do laboratório com `LabRole`. O desenho segue a separação de perfis do [ToggleMaster](https://github.com/devjean96/togglemaster-infrastructure/tree/feat/aws-temporary-demo).
 
-| Módulo | Recursos |
-| --- | --- |
-| `networking` | VPC em duas zonas, sub-redes públicas, privadas e isoladas para banco. Um NAT Gateway fornece saída aos nós privados. |
-| `eks` | Cluster EKS 1.35, Managed Node Group com dois nós x86_64 e add-ons CoreDNS, VPC CNI e kube-proxy. Logs do plano de controle têm retenção de 14 dias. |
-| `ecr` | Três repositórios com os nomes esperados pelos workflows, tags imutáveis, varredura no push e retenção das imagens com tag. |
-| `rds` | Duas instâncias PostgreSQL 17 criptografadas, uma para ONG e outra para doação. Backups por sete dias e porta 5432 restrita ao grupo de segurança dos nós. |
-| `dynamodb` | Tabela on-demand de voluntários com chave `volunteer_id` do tipo string e recuperação point-in-time. |
-| `sqs` | Fila padrão de eventos de doação com criptografia SSE-SQS, long polling e DLQ. O endpoint da fila é entregue em `AWS_SQS_URL`. |
-| `workload-secrets` | Segredos do Secrets Manager para as roles SQL das aplicações. O RDS gerencia os segredos administrativos separadamente. |
+Na conta pessoal, a região padrão é `us-east-2`. O bucket de state tem nome exclusivo para conta pessoal, conta e região. A configuração aplica `Project=SolidaryTech`, `Environment=Production` e `CostCenter=NGO-Core` para a entrega do challenge. Use dados sintéticos neste ambiente.
 
-Os principais custos recorrentes incluem o EKS, os nós EC2, o NAT Gateway e as duas instâncias RDS. O desenho de homologação usa um NAT e bancos Single-AZ. `postgres_multi_az` permite habilitar Multi-AZ quando necessário.
+| State | Recursos | Ciclo |
+| --- | --- | --- |
+| `environments/personal-base` | ECR com três repositórios imutáveis e segredos de aplicação no Secrets Manager | Mantidos entre sessões |
+| `environments/personal-demo` | VPC, NAT, EKS, IAM do cluster e dos workloads, dois RDS PostgreSQL, DynamoDB e SQS com DLQ | Criados para cada janela de teste |
 
-## Preparar o backend e o ambiente
+O bucket S3 do backend tem versionamento e locking nativo. Ele é criado pelo bootstrap e fica fora dos dois states. O custo do runtime inclui o plano de controle EKS, nós, NAT e bancos pelo período em que estiverem ativos. Entre sessões, continuam aplicáveis os custos do armazenamento e dos segredos que você decidir manter.
 
-Use Terraform 1.10 ou superior, AWS CLI v2, Python 3 e kubectl. Autentique a CLI na conta AWS de destino. O bootstrap do bucket usa a CLI e as configurações do S3, seguindo a abordagem da referência para o AWS Academy. A conta informada é verificada antes das mudanças.
+## Preparar a conta pessoal
 
-Na raiz do repositório, substitua o ID de exemplo pelo ID da conta de homologação.
+Use Terraform 1.10 ou superior, AWS CLI v2, Python 3, kubectl compatível com o cluster e jq. Use uma sessão AWS da conta pessoal com permissão para criar roles IAM, o provedor OIDC e os recursos dos dois states. A conta precisa oferecer os serviços na região escolhida. Confirme o ID retornado pela sessão antes de executar o bootstrap.
 
 ```bash
-export SOLIDARYTECH_AWS_ACCOUNT_ID=123456789012
-bootstrap/create-state-bucket.sh "$SOLIDARYTECH_AWS_ACCOUNT_ID" us-east-1 \
-  > environments/homolog/backend.hcl
-cp environments/homolog/terraform.tfvars.example environments/homolog/terraform.tfvars
+export TF_VAR_aws_account_id=123456789012
+export TF_VAR_aws_region=us-east-2
+
+backend=$(bootstrap/create-state-bucket.sh "$TF_VAR_aws_account_id" "$TF_VAR_aws_region") &&
+  printf '%s\n' "$backend" |
+  tee environments/personal-base/backend.hcl environments/personal-demo/backend.hcl >/dev/null
 ```
 
-Preencha `aws_account_id` no arquivo `terraform.tfvars` com o mesmo ID. O backend usa criptografia SSE-S3, versionamento, bloqueio de acesso público, HTTPS e locking nativo com `use_lockfile`. Acesso à API do EKS é privado por padrão. Para aplicar a configuração Kubernetes a partir de fora da VPC, inclua o IP de saída autorizado em `eks_public_access_cidrs`, por exemplo `["203.0.113.10/32"]`.
+Os dois arquivos de backend referenciam o mesmo bucket com chaves S3 diferentes. Use os exemplos da branch atual. Se a API do EKS for administrada de fora da VPC, configure `eks_public_access_cidrs` no `terraform.tfvars` do runtime com os IPs autorizados, como `["203.0.113.10/32"]` ajustado ao IP real. A lista vazia usa o endpoint privado.
+
+## Criar a base uma vez
 
 ```bash
-terraform -chdir=environments/homolog init -backend-config=backend.hcl
-terraform -chdir=environments/homolog plan -out=homolog.tfplan
-terraform -chdir=environments/homolog apply homolog.tfplan
+terraform -chdir=environments/personal-base init -backend-config=backend.hcl
+terraform -chdir=environments/personal-base plan -out=base.tfplan
+terraform -chdir=environments/personal-base apply base.tfplan
+terraform -chdir=environments/personal-base output ecr_repository_urls
 ```
 
-O principal que cria o cluster recebe acesso administrativo inicial. Se a equipe usar uma role diferente no dia a dia, informe seu ARN IAM em `eks_admin_principal_arns`.
+Configure a variável `AWS_REGION` dos workflows dos três serviços para a mesma região. Use credenciais da conta pessoal com acesso ao ECR. Os nomes padrão de repositório já coincidem com os workflows existentes, e as imagens por SHA sobrevivem aos ciclos do runtime.
 
-## Inicializar os bancos e os segredos dos serviços
-
-Execute a etapa abaixo de um local com acesso à API do cluster. O script usa um kubeconfig temporário, aplica o schema SQL em um pod temporário e concede a cada role de aplicação apenas os privilégios de leitura e inserção necessários. As senhas das aplicações ficam no Secrets Manager e as URLs são projetadas no Kubernetes. Senhas e URLs de conexão ficam fora dos arquivos Terraform e dos outputs do state.
+## Subir o runtime para o ensaio
 
 ```bash
+terraform -chdir=environments/personal-demo init -backend-config=backend.hcl
+terraform -chdir=environments/personal-demo plan -out=demo.tfplan
+terraform -chdir=environments/personal-demo apply demo.tfplan
 python3 scripts/configure-workloads.py
 ```
 
-No AWS Academy, use `python3 scripts/configure-workloads.py --sync-aws-session` se os pods dependem das credenciais temporárias do laboratório. A opção copia somente a sessão temporária ativa para o Secret `aws-academy-credentials`. Após renovar a sessão e atualizar esse Secret, recrie os pods que leem as credenciais em variáveis de ambiente.
+O bootstrap cria o namespace `solidarytech-personal-demo`, inicializa os schemas PostgreSQL e cria as roles SQL de aplicação. O RDS gerencia os segredos administrativos. Os segredos de aplicação ficam na base persistente, e o bootstrap aplica as credenciais existentes ao novo banco quando o runtime é recriado.
 
-A configuração dos workloads usa o namespace `solidarytech-homolog`.
+| Serviço | Valores no Kubernetes | Identidade |
+| --- | --- | --- |
+| NGO | `DATABASE_URL` no Secret `ngo-service-db` | Role SQL com leitura e inserção |
+| Donation | `DATABASE_URL` no Secret `donation-service-db` e `AWS_SQS_URL` e `AWS_REGION` no ConfigMap `solidarytech-runtime` | `serviceAccountName: donation-service` para publicar na fila |
+| Volunteer | `AWS_DYNAMODB_TABLE` e `AWS_REGION` no ConfigMap `solidarytech-runtime` | `serviceAccountName: volunteer-service` para gravar e consultar a tabela |
 
-| Workload | Configuração no Kubernetes |
-| --- | --- |
-| NGO | `DATABASE_URL` do Secret `ngo-service-db` |
-| Donation | `DATABASE_URL` do Secret `donation-service-db`, `AWS_SQS_URL` e `AWS_REGION` do ConfigMap `solidarytech-runtime` |
-| Volunteer | `AWS_DYNAMODB_TABLE` e `AWS_REGION` do ConfigMap `solidarytech-runtime` |
-| Donation e Volunteer no AWS Academy | `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` e `AWS_SESSION_TOKEN` do Secret opcional `aws-academy-credentials` |
+Os manifestos GitOps devem usar essas ServiceAccounts. O Terraform cria roles IAM separadas para o EKS e os nós, e as roles IRSA dos serviços têm escopo por recurso. Deixe a cadeia de credenciais dos SDKs usar o token IRSA, sem injetar chaves estáticas nos pods. A configuração é compatível com as versões atuais dos SDKs dos serviços. [Requisitos dos SDKs para IRSA](https://docs.aws.amazon.com/eks/latest/userguide/iam-roles-for-service-accounts-minimum-sdk.html)
 
-A identidade usada pelo Donation precisa enviar mensagens para a fila de eventos. A identidade do Volunteer precisa gravar e consultar a tabela de voluntários com as operações `PutItem` e `Scan`. Os workflows de imagem usam os repositórios retornados por `terraform output ecr_repository_urls` e as credenciais AWS dos respectivos repositórios GitHub.
+## Encerrar a janela de teste
 
-## Validação local
+Retire pelo fluxo GitOps os recursos que podem criar infraestrutura fora do state, como Ingress, Services LoadBalancer e PVCs. Aguarde a limpeza do controlador na AWS. Se precisar dos dados para um teste de DR, faça e verifique o backup antes do teardown. O runtime foi configurado para excluir os bancos de teste sem snapshot final automático.
+
+```bash
+scripts/destroy-personal-demo.sh "$TF_VAR_aws_account_id" "$TF_VAR_aws_region"
+```
+
+O script verifica a conta do STS, consulta o cluster, gera o plano de destruição e exige confirmação com a conta e a região. Ele aplica somente o state do runtime. O bucket do state, ECR e segredos de aplicação ficam disponíveis para a próxima sessão.
+
+## Validar localmente
+
+Em um checkout sem backend remoto inicializado:
 
 ```bash
 terraform fmt -check -recursive
-terraform -chdir=environments/homolog init -backend=false
-terraform -chdir=environments/homolog validate
-terraform -chdir=environments/homolog test
+for root in environments/personal-base environments/personal-demo; do
+  terraform -chdir="$root" init -backend=false
+  terraform -chdir="$root" validate
+  terraform -chdir="$root" test
+done
 ```
 
-Os testes usam um provider AWS simulado e validam a topologia de homologação, o contrato de nomes dos repositórios e a restrição de acesso público à API do EKS. Use um diretório de trabalho separado da configuração de backend em uso para rodar os testes offline após inicializar o backend remoto.
+Os testes de Terraform usam o provider AWS simulado.

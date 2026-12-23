@@ -6,11 +6,13 @@ output "database_subnet_ids" { value = module.networking.database_subnet_ids }
 output "eks_cluster_name" { value = module.eks.name }
 output "eks_cluster_endpoint" { value = module.eks.endpoint }
 output "workload_namespace" { value = local.name }
-output "ecr_repository_urls" { value = module.ecr.repository_urls }
 output "volunteers_table_name" { value = module.volunteers.name }
 output "volunteers_table_arn" { value = module.volunteers.arn }
 output "donation_events_queue_url" { value = module.donation_events.url }
 output "donation_events_queue_arn" { value = module.donation_events.arn }
 output "donation_events_dlq_url" { value = module.donation_events.dlq_url }
 output "postgres_databases" { value = module.postgres.databases }
-output "database_secret_arns" { value = module.workload_secrets.database_secret_arns }
+output "database_secret_arns" {
+  value = { for name, secret in data.aws_secretsmanager_secret.database : name => secret.arn }
+}
+output "workload_role_arns" { value = module.workload_irsa.role_arns }

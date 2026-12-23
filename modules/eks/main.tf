@@ -91,3 +91,4 @@ resource "aws_eks_addon" "core" {
 output "name" { value = aws_eks_cluster.this.name }
 output "endpoint" { value = aws_eks_cluster.this.endpoint }
 output "node_security_group_id" { value = aws_eks_cluster.this.vpc_config[0].cluster_security_group_id }
+output "oidc_issuer_url" { value = aws_eks_cluster.this.identity[0].oidc[0].issuer }

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 account_id=${1:?Uso: bootstrap/create-state-bucket.sh ID_DA_CONTA [REGIAO]}
-region=${2:-us-east-1}
+region=${2:-us-east-2}
 if ! [[ "$account_id" =~ ^[0-9]{12}$ ]]; then
   echo "Informe o ID AWS de 12 algarismos." >&2
   exit 1
@@ -15,7 +15,7 @@ if [[ "$active_account" != "$account_id" ]]; then
   exit 1
 fi
 
-bucket="solidarytech-terraform-state-$account_id"
+bucket="solidarytech-personal-state-$account_id-$region"
 bucket_args=(--bucket "$bucket" --region "$region")
 owner_args=(--expected-bucket-owner "$account_id")
 if bucket_check=$(aws s3api head-bucket "${bucket_args[@]}" "${owner_args[@]}" 2>&1); then

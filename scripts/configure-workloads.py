@@ -145,18 +145,20 @@ def apply_object(kubectl, kind, name, values):
         values = {key: b64encode(value.encode()).decode() for key, value in values.items()}
 
     resource = {"apiVersion": "v1", "kind": kind, "metadata": {"name": name}, "data": values}
+    apply_resource(kubectl, resource)
+
+
+def apply_resource(kubectl, resource):
     kubectl("apply", "--server-side", "--field-manager=solidarytech-bootstrap",
             "-f", "-", stdin=json.dumps(resource))
 
 
 def main():
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--sync-aws-session", action="store_true",
-                        help="Atualiza o Secret Kubernetes de credenciais temporárias do AWS Academy.")
-    args = parser.parse_args()
+    parser = argparse.ArgumentParser(description="Inicializa os workloads da demonstração pessoal.")
+    parser.parse_args()
     os.environ["AWS_PAGER"] = ""
 
-    outputs = run_json(["terraform", f"-chdir={ROOT / 'environments' / 'homolog'}", "output", "-json"])
+    outputs = run_json(["terraform", f"-chdir={ROOT / 'environments' / 'personal-demo'}", "output", "-json"])
     values = {key: output["value"] for key, output in outputs.items()}
     aws = ["aws", "--region", values["aws_region"]]
     if run_json([*aws, "sts", "get-caller-identity"])["Account"] != values["aws_account_id"]:
@@ -177,8 +179,19 @@ def main():
                 input=stdin, text=True, check=check,
             )
 
-        kubectl("apply", "--server-side", "--field-manager=solidarytech-bootstrap", "-f", "-",
-                stdin=json.dumps({"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}}))
+        apply_resource(kubectl, {"apiVersion": "v1", "kind": "Namespace", "metadata": {"name": namespace}})
+        for service, role_arn in values["workload_role_arns"].items():
+            apply_resource(kubectl, {
+                "apiVersion": "v1",
+                "kind": "ServiceAccount",
+                "metadata": {
+                    "name": service,
+                    "annotations": {
+                        "eks.amazonaws.com/role-arn": role_arn,
+                        "eks.amazonaws.com/sts-regional-endpoints": "true",
+                    },
+                },
+            })
         apply_object(kubectl, "ConfigMap", "solidarytech-runtime", {
             "AWS_REGION": values["aws_region"],
             "AWS_DYNAMODB_TABLE": values["volunteers_table_name"],
@@ -187,16 +200,6 @@ def main():
 
         for service, database in values["postgres_databases"].items():
             configure_database(aws, kubectl, service, database, values["database_secret_arns"][service])
-
-        if args.sync_aws_session:
-            credentials = run_json([*aws, "configure", "export-credentials", "--format", "process"])
-            if not credentials.get("SessionToken"):
-                raise RuntimeError("A sessão ativa não contém um token temporário.")
-            apply_object(kubectl, "Secret", "aws-academy-credentials", {
-                "AWS_ACCESS_KEY_ID": credentials["AccessKeyId"],
-                "AWS_SECRET_ACCESS_KEY": credentials["SecretAccessKey"],
-                "AWS_SESSION_TOKEN": credentials["SessionToken"],
-            })
 
 
 if __name__ == "__main__":

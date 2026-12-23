@@ -9,9 +9,8 @@ data "aws_availability_zones" "available" {
 }
 
 locals {
-  name               = "solidarytech-homolog"
+  name               = "solidarytech-personal-demo"
   availability_zones = var.availability_zones == null ? slice(sort(data.aws_availability_zones.available[0].names), 0, 2) : var.availability_zones
-  lab_role_arn       = coalesce(var.lab_role_arn, "arn:aws:iam::${var.aws_account_id}:role/LabRole")
 
   databases = {
     ngo      = "ngo"
@@ -26,11 +25,16 @@ module "networking" {
   availability_zones = local.availability_zones
 }
 
+module "eks_iam" {
+  source = "../../modules/eks-iam"
+  name   = local.name
+}
+
 module "eks" {
   source               = "../../modules/eks"
   name                 = "${local.name}-eks"
-  cluster_role_arn     = coalesce(var.eks_cluster_role_arn, local.lab_role_arn)
-  node_role_arn        = coalesce(var.eks_node_role_arn, local.lab_role_arn)
+  cluster_role_arn     = module.eks_iam.cluster_role_arn
+  node_role_arn        = module.eks_iam.node_role_arn
   subnet_ids           = module.networking.private_subnet_ids
   kubernetes_version   = var.kubernetes_version
   public_access_cidrs  = var.eks_public_access_cidrs
@@ -38,7 +42,7 @@ module "eks" {
   node_instance_types  = var.node_instance_types
   node_count           = var.node_count
 
-  depends_on = [module.networking]
+  depends_on = [module.networking, module.eks_iam]
 }
 
 module "postgres" {
@@ -51,13 +55,14 @@ module "postgres" {
   engine_version         = var.postgres_version
   instance_class         = var.postgres_instance_class
   multi_az               = var.postgres_multi_az
-  deletion_protection    = var.deletion_protection
+  deletion_protection    = false
+  skip_final_snapshot    = true
 }
 
 module "volunteers" {
   source              = "../../modules/dynamodb"
   name                = "${local.name}-volunteers"
-  deletion_protection = var.deletion_protection
+  deletion_protection = false
 }
 
 module "donation_events" {
@@ -65,17 +70,16 @@ module "donation_events" {
   name   = "${local.name}-donation-events"
 }
 
-module "ecr" {
-  source = "../../modules/ecr"
-  repositories = [
-    "solidarytech-ngo-service",
-    "solidarytech-donation-service",
-    "solidarytech-volunteer-service",
-  ]
+data "aws_secretsmanager_secret" "database" {
+  for_each = local.databases
+  name     = "${local.name}/${each.key}-service/database"
 }
 
-module "workload_secrets" {
-  source   = "../../modules/workload-secrets"
-  name     = local.name
-  services = toset(keys(local.databases))
+module "workload_irsa" {
+  source           = "../../modules/workload-irsa"
+  name             = local.name
+  namespace        = local.name
+  issuer_url       = module.eks.oidc_issuer_url
+  donation_queue   = module.donation_events.arn
+  volunteers_table = module.volunteers.arn
 }

@@ -7,6 +7,7 @@ variable "engine_version" { type = string }
 variable "instance_class" { type = string }
 variable "multi_az" { type = bool }
 variable "deletion_protection" { type = bool }
+variable "skip_final_snapshot" { type = bool }
 
 resource "aws_db_subnet_group" "this" {
   name       = "${var.name}-postgres"
@@ -49,8 +50,8 @@ resource "aws_db_instance" "this" {
   backup_retention_period     = 7
   auto_minor_version_upgrade  = true
   deletion_protection         = var.deletion_protection
-  skip_final_snapshot         = false
-  final_snapshot_identifier   = "${var.name}-${each.key}-final"
+  skip_final_snapshot         = var.skip_final_snapshot
+  final_snapshot_identifier   = var.skip_final_snapshot ? null : "${var.name}-${each.key}-final"
   copy_tags_to_snapshot       = true
 }
 
